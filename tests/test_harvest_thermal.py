@@ -267,11 +267,13 @@ def test_floor_clamped_to_the_lowest_idle_offset_seen():
 def test_plateau_clamped_to_the_highest_exposing_offset_seen():
     rows, now = _production_like()
     frames = {("tele", f"f{i}"): {"start_unix": now - 7200 + 100 * i, "downloaded_unix": now - 7200 + 100 * i + 63,
-                                  "exposure": 60.0, "temp_start": 12.0, "temp_end": 12.0} for i in range(3)}
+                                  "exposure": 60.0, "temp_start": 13.4, "temp_end": 13.4} for i in range(3)}
     frames[("tele", "hot")] = {"start_unix": now - 3 * 86400, "downloaded_unix": now - 3 * 86400 + 63,
                                "exposure": 60, "temp_start": 17.5, "temp_end": 17.6}     # outside the templog span
     frames[("tele", "warm")] = {"start_unix": now - 3600, "downloaded_unix": now - 3600 + 63, "exposure": 60,
                                 "temp_start": 16.4, "temp_end": 16.5}                    # 10.65 above 5.85
+    # warming into it: the readings before the frame are below its end (not a sensor falling from higher)
+    rows = [dict(r, sensor_c=16.0) if now - 4200 <= _unix(r["time"]) <= now - 3600 else r for r in rows]
     s = _model(rows, now, frames).refresh(force=True)
     assert s["plateau_clamped"] and abs(s["plateau"] - (5.88 + 16.5 - 5.85)) < 0.05
 
@@ -351,3 +353,29 @@ def test_stalled_warming_gives_up_on_bins_above(make_service):
     o = H._outlook(T)
     assert o["kind"] != "warm" or o["start_at"] <= T + 0.05
     assert any("warming stalled" in r["msg"] for r in _events(svc, "decision"))
+
+
+def test_frames_while_the_sensor_falls_do_not_raise_the_plateau():
+    # after a satellite session the sensor soaks up to +20 C idle, then falls through a run of frames that
+    # each warm a little (2026-12-03): the reading before the frame is above its end, so it doesn't count
+    rows, now = _production_like()
+    frames = {("tele", f"f{i}"): {"start_unix": now - 7200 + 100 * i, "downloaded_unix": now - 7200 + 100 * i + 63,
+                                  "exposure": 60.0, "temp_start": 12.0, "temp_end": 12.0} for i in range(3)}
+    base = _model(rows, now, frames).refresh(force=True)["plateau"]
+    t0 = now - 3600
+    rows = [dict(r, sensor_c=21.0) if t0 - 600 <= _unix(r["time"]) <= t0 - 200 else r for r in rows]
+    frames[("tele", "soaked")] = {"start_unix": t0, "downloaded_unix": t0 + 63, "exposure": 60,
+                                  "temp_start": 17.25, "temp_end": 17.3125}
+    s = _model(rows, now, frames).refresh(force=True)
+    assert abs(s["plateau"] - base) < 1.0
+
+
+def test_warmup_frames_say_warming_up(make_service):
+    svc = _svc(make_service)
+    H = svc.harvest
+    k = svc.dark_key(120, 200)
+    H.state, H.current = "harvesting", {"key": k, "temp": 6.62, "temp_bin": 8.0, "pool_n": 327, "purpose": "warmup",
+                                        "warm_for": 18.0, "warm_to": 17.18}
+    assert H._headline() == "Warming up with 120 s g200 at +6.6 C (for bin +18 at +17.2 C)"
+    H.current = dict(H.current, purpose="fill")
+    assert H._headline().startswith("Harvesting 120 s g200 at +6.6 C (bin +8, 327/")

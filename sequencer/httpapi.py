@@ -19,6 +19,9 @@ GET  /api/templog?hours=24  temperature log rows (sensor, wide, ambient sources,
                             &step=N combines every N rows (means; exposing = any) for the long ranges;
                             &from=ISO&to=ISO a window instead of the last `hours` (only from: from..now;
                             only to: `hours` before it); at most 31 days
+GET  /api/darks/model       dark model: latest run's headline numbers, files, refit schedule and last attempt
+POST /api/darks/model/refit  refit the dark model now (background; the page shows when it's done)
+GET  /api/darks/model/<run>/<file>  a model run's plot or report (svg, png, md, json)
 GET  /darks                 Darks page (web/darks.html): coverage, temperatures, library, archive
 GET  /api/darks/archive?days=30  frames in the dark archive per day / exposure and per key (counts only)
 GET  /api/flats             flat library: entries, status, missing for the active/planned plans
@@ -121,6 +124,16 @@ def make_handler(svc):
                 if t0 is not None and (t1 < t0 or t1 - t0 > 31 * 86400.0):
                     return self._send(400, {"error": "from must be before to, at most 31 days apart"})
                 return self._send(200, darkview.thin(svc.templog.view(hours, t0, t1), step))
+            if u.path == "/api/darks/model":
+                return self._send(200, svc.modelrefit.view())
+            if u.path.startswith("/api/darks/model/"):
+                parts = u.path[len("/api/darks/model/"):].split("/")
+                p = svc.modelrefit.file_path(*parts) if len(parts) == 2 else None
+                if p is None:
+                    return self._send(404, {"error": "not found"})
+                ct = {".svg": "image/svg+xml", ".png": "image/png", ".md": "text/markdown; charset=utf-8",
+                      ".json": "application/json"}[os.path.splitext(p)[1]]
+                return self._file(p, ct)
             if u.path in ("/darks", "/darks.html"):
                 return self._file(os.path.join(WEB, "darks.html"), "text/html; charset=utf-8")
             if u.path == "/api/darks/archive":
@@ -238,6 +251,11 @@ def make_handler(svc):
                                                                body.get("count"), pl, bool(body.get("missing"))))
                 if p == "/api/darks/harvest":
                     return self._send(200, svc.cmd_harvest(body.get("enabled"), by="api"))
+                if p == "/api/darks/model/refit":
+                    if svc.modelrefit.running:
+                        return self._send(200, {"ok": False, "msg": "a refit is already running"})
+                    threading.Thread(target=svc.modelrefit.run_now, args=("operator",), daemon=True).start()
+                    return self._send(200, {"ok": True, "msg": "dark model refit started"})
                 if p.startswith("/api/flats/") or p == "/api/sim/panel":
                     return self._send(*svc.flats.http_post(p, body))
                 if p.startswith("/api/polar/") or p == "/api/sim/polar":

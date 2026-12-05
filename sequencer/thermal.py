@@ -13,7 +13,8 @@ where the harvester happened to start frames:
     (without an ambient: the lowest idle reading of fit_hours), nor more than MAX_BELOW_SEEN_C below it
     (ambient-relative; the slow time constant is also capped at 1.5 x the longest stretch, so short
     stretches can't extrapolate the floor far down); the plateau is never below the highest frame-end
-    offset already seen in a frame that warmed (a cooling frame started above the plateau);
+    offset already seen in a frame that warmed while the sensor wasn't falling (frames still cooling from
+    other use, e.g. after a satellite session, started above the plateau);
   - plateau and tau_heat: an exponential over runs of back-to-back dark frames from the frame archive (the
     readings before and after each frame); runs too short for a fit give P from the frames' own warming
     rates with the default tau_heat.
@@ -320,7 +321,19 @@ class ThermalModel:
             out["observed_low"], out["observed_high"] = _rolling_min(sim), -_rolling_min([-v for v in sim])
 
         # heating: runs of back-to-back frames (gap <= 60 s)
-        fr = self._frames(now)
+        sen_t = [p[0] for p in seen]
+        sen_v = [p[1] for p in seen]
+
+        def falling(t0, a, t1, b):
+            """The sensor was falling through this frame: the reading 5 min before its start is above its end.
+            After a satellite session the sensor soaks up to +20 C and then falls through a run of frames, each
+            warming a little (2026-12-03 18:01-18:15): such frames say nothing about the exposing plateau."""
+            return bool(sen_t) and sen_t[0] <= t0 - 300.0 and float(np.interp(t0 - 300.0, sen_t, sen_v)) > b
+
+        def warmed_frame(t0, a, t1, b):
+            return b > a and not falling(t0, a, t1, b)
+
+        fr = [f for f in self._frames(now) if not falling(*f)]
         runs, cur = [], []
         for f in fr:
             if cur and f[0] - cur[-1][2] > 60.0:
@@ -360,7 +373,7 @@ class ThermalModel:
             # frame warming rates, default tau: P = T_mid + rate * tau (weighted by duration)
             tau = out["tau_heat_s"]
             num = den = 0.0
-            for t0, a, t1, b in [f for f in fr if f[3] >= f[1]][-40:]:   # not frames cooling from other use
+            for t0, a, t1, b in [f for f in fr if f[3] >= f[1]][-40:]:      # not frames cooling from other use
                 d = t1 - t0
                 num += d * ((a + b) / 2 + (b - a) / d * tau)
                 den += d
@@ -373,7 +386,7 @@ class ThermalModel:
         # that cooled started above the plateau (still warm from other use, e.g. after a satellite session:
         # 20.3 C above ambient on 2026-11-26 while dark frames alone hold ~10 C above), so it says nothing
         # about where exposing takes the sensor.
-        warmed = [(t0, a, t1, b) for t0, a, t1, b in self._frames(now, self.history_days * 24.0) if b > a]
+        warmed = [f for f in self._frames(now, self.history_days * 24.0) if warmed_frame(*f)]
         if amb_now is not None:
             offs = [b - amb_at(t1) for t0, a, t1, b in warmed if amb_at(t1) is not None]
             high = amb_now + max(offs) if offs else None

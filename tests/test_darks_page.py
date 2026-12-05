@@ -74,7 +74,7 @@ def test_darks_page_and_endpoints(make_service):
         ct, html = _get(base, "/darks")
         assert ct.startswith("text/html")
         for el in (b'id="grid"', b'id="tl"', b'id="lib"', b'id="arcday"', b'id="harvest"', b"/api/darks/harvest",
-                   b"/api/darks/archive", b"/api/templog", b"/api/events", b'href="/"', b"phase 5"):
+                   b"/api/darks/archive", b"/api/templog", b"/api/events", b'href="/"', b"/api/darks/model"):
             assert el in html, el
         assert b"cdn" not in html.lower() and b"<script src" not in html
         _, main = _get(base, "/")

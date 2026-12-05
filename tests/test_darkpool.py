@@ -40,10 +40,10 @@ def _write(root, key, t0, temp0, temp1, value=500, source="test"):
     return rec
 
 
-def _pool(tmp_path, t=NIGHT):
+def _pool(tmp_path, t=NIGHT, max_temp_change_c=0.5):
     clock = FixedClock(t)
     lib = DarkLibrary(str(tmp_path / "lib"), DarkPolicy(), clock)
-    return DarkPool(str(tmp_path / "arch"), lib, clock), lib, clock
+    return DarkPool(str(tmp_path / "arch"), lib, clock, max_temp_change_c=max_temp_change_c), lib, clock
 
 
 def test_per_frame_bins_steadiness_and_age(tmp_path):
@@ -58,6 +58,8 @@ def test_per_frame_bins_steadiness_and_age(tmp_path):
     assert st == {"frames": 6, "used": 0, "unsteady": 1, "too_old": 1, "eligible": 4}
     pools = {p["temp_bin"]: p for p in P.summary()["pools"]}
     assert pools[10.0]["n"] == 2 and pools[12.0]["temp_min"] == 11.03
+    P2, _, _ = _pool(tmp_path, max_temp_change_c=None)              # the default: no steadiness limit
+    assert P2.count(K20, 12.0) == 3 and P2.stats()["unsteady"] == 0
     assert pools[10.0]["drops_in_days"] == pytest.approx(14 - 1 / 24, abs=0.01)
     assert P.build(K20, 10.0, 3) is None                             # not enough yet
     clock.t += 14 * 86400 - 1800                                     # the first frames age out
@@ -133,7 +135,7 @@ def test_darks_build_splits_at_a_bin_boundary(make_service):
 
 
 def test_unsteady_frames_not_pooled(make_service):
-    svc = make_service(speed=300)
+    svc = make_service(speed=300, extra={"darks_harvest": {"max_temp_change_c": 0.5}})
     svc.rig.sim.camera.set_temp(10.0, rate_c_h=120.0)                # 0.67 C per 20 s frame
     assert svc.cmd_darks_build(exposure=20, count=3)["ok"]
     assert wait_for(lambda: "darks_result" in svc.st, 60) and wait_for(svc.idle, 30)

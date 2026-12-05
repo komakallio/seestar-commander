@@ -101,6 +101,9 @@ def test_headline_dark_harvest_when_idle():
     s = dict(_s(), harvest=hv)
     assert headline(s) == "Harvesting darks · 60 s g200 at +14.9 °C (bin +14, 2/15)"
     assert headline(dict(s, harvest=dict(hv, current=None))) == "Harvesting darks · 60 s g200 at +14.9 C (bin +14, 2/15)"
+    warm = dict(hv, headline="Warming up with 120 s g200 at +6.6 C (for bin +18 at +17.2 C)",
+                current=dict(hv["current"], exposure=120.0, purpose="warmup"))
+    assert headline(dict(s, harvest=warm)) == "Darks: warming up with 120 s g200 at +6.6 C (for bin +18 at +17.2 C)"
     assert headline(dict(s, harvest={"enabled": True, "state": "holdoff", "holdoff_until_unix": NIGHT + 480})) == \
         "Darks: holding off (8 min)"
     assert headline(dict(s, harvest={"enabled": True, "state": "paused", "reason": "roof open"})) == "Darks paused: roof open"
