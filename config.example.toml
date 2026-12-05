@@ -253,6 +253,7 @@ user_agent = "seestar-commander-sattrack/0.1"
 horizon = ""                       # optional .hrz/.txt/horizon.json; empty = min_alt only
 min_alt = 10.0
 min_track_s = 60.0                 # shortest trackable stretch worth a "trim" verdict
+umbra_margin_s = 10.0              # fly the whole penumbra and this many s into Earth's umbra; <0 = ignore shadow
 step_s = 0.1
 # Motion limits. Set max_rate from the measured top speed (bench T2) minus a margin.
 max_rate_deg_s = 5.0

@@ -69,3 +69,42 @@ def rates(x, step):
     """First and second time derivatives of a uniformly sampled series (deg/s, deg/s^2)."""
     v = np.gradient(x, step)
     return v, np.gradient(v, step)
+
+
+def sun_of_date(unix):
+    """Geocentric Sun, equatorial of date: (unit vectors (3, n), distance km). Low-precision solar
+    theory (Astronomical Almanac, ~0.01 deg), enough for Earth-shadow timing to about 1 s."""
+    u = np.atleast_1d(np.asarray(unix, float))
+    n = u / 86400.0 + 2440587.5 - 2451545.0
+    L = np.radians(280.460 + 0.9856474 * n)
+    g = np.radians(357.528 + 0.9856003 * n)
+    lam = L + np.radians(1.915) * np.sin(g) + np.radians(0.020) * np.sin(2 * g)
+    eps = np.radians(23.439 - 4e-7 * n)
+    r_km = (1.00014 - 0.01671 * np.cos(g) - 0.00014 * np.cos(2 * g)) * 149597870.7
+    v = np.array([np.cos(lam), np.cos(eps) * np.sin(lam), np.sin(eps) * np.sin(lam)])
+    return v, r_km
+
+
+def sun_fraction(sat, unix):
+    """Fraction of the solar disk seen from the satellite: 1 sunlit, 0 in Earth's umbra, between in
+    the penumbra. Earth as a sphere of 6378.137 km, no atmosphere."""
+    u = np.atleast_1d(np.asarray(unix, float))
+    ra, dec, dist = sat.at(times(u)).radec(epoch="date")
+    ra_r, de_r = np.radians(ra.hours * 15.0), np.radians(dec.degrees)
+    r = dist.km * np.array([np.cos(de_r) * np.cos(ra_r), np.cos(de_r) * np.sin(ra_r), np.sin(de_r)])
+    sv, sr = sun_of_date(u)
+    vs, ve = sv * sr - r, -r
+    ds, de = np.linalg.norm(vs, axis=0), np.linalg.norm(ve, axis=0)
+    a, b = np.arcsin(696000.0 / ds), np.arcsin(6378.137 / de)
+    c = np.arccos(np.clip((vs * ve).sum(0) / (ds * de), -1.0, 1.0))
+    out = np.ones_like(c)
+    full = c <= b - a
+    out[full] = 0.0
+    part = (c < a + b) & ~full
+    if part.any():
+        A, B, C = a[part], b[part], c[part]
+        x1 = np.clip((C ** 2 + A ** 2 - B ** 2) / (2 * C * A), -1, 1)
+        x2 = np.clip((C ** 2 + B ** 2 - A ** 2) / (2 * C * B), -1, 1)
+        k = np.sqrt(np.clip((-C + A + B) * (C + A - B) * (C - A + B) * (C + A + B), 0, None))
+        out[part] = 1 - (A ** 2 * np.arccos(x1) + B ** 2 * np.arccos(x2) - 0.5 * k) / (np.pi * A ** 2)
+    return out

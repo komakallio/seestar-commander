@@ -1,8 +1,9 @@
 """Find satellite passes and decide which part of each one the mount can follow.
 
 A pass is sampled at a fixed step (default 0.1 s) between rise and set. A sample is trackable when it
-is above the local horizon (and min_alt) and passes every guard rule (cable window, Dec range, rate
-limit, runaway). The RA-axis branch (HA + k*360) is chosen to give the longest trackable stretch.
+is above the local horizon (and min_alt), lit (outside Earth's umbra, or at most umbra_margin_s into
+it: the whole penumbra plus a little umbra is flown, the rest of the shadow is not) and passes every
+guard rule (cable window, Dec range, rate limit, runaway). The RA-axis branch (HA + k*360) is chosen to give the longest trackable stretch.
 Verdict: ok (the whole visible part), trim (a shorter stretch of at least min_track_s), reject.
 """
 import math
@@ -63,12 +64,36 @@ def find_passes(sat, site, t0, t1, max_span_s=GEO_SPAN_S):
     return [(a, min(b, a + max_span_s)) for a, b in out]
 
 
+def lit_mask(sat, unix, umbra_margin_s, step):
+    """True where the satellite is outside Earth's umbra or within umbra_margin_s of the umbra edge."""
+    lit = geo.sun_fraction(sat, unix) > 0
+    k = int(round(umbra_margin_s / step))
+    out = lit.copy()
+    if k > 0:
+        for a, b in _runs(lit):
+            out[max(0, a - k):min(len(lit), b + k)] = True
+    return out
+
+
 def analyse(sat, site, rise, set_, limits, horizon=None, min_alt=10.0, step=0.1, u_now=None,
-            min_track_s=60.0, norad=0, name="", keep_samples=True):
+            min_track_s=60.0, norad=0, name="", keep_samples=True, umbra_margin_s=None):
+    """umbra_margin_s: None = ignore illumination; else fly only while lit, the penumbra, and this many
+    seconds into the umbra."""
     n = max(2, int(math.floor((set_ - rise) / step)) + 1)
     unix = rise + np.arange(n) * step
     tr = geo.track(sat, site, unix)
-    vis = tr["alt"] > np.maximum(min_alt, horizon_alt(horizon, tr["az"]))
+    above = tr["alt"] > np.maximum(min_alt, horizon_alt(horizon, tr["az"]))
+    vis = above
+    shadow_s = 0.0
+    if umbra_margin_s is not None and above.any():
+        lit = lit_mask(sat, unix, umbra_margin_s, step)
+        shadow_s = round(float((above & ~lit).sum()) * step, 1)
+        vis = above & lit
+    if above.any() and not vis.any():
+        p = Pass(norad=int(norad), name=name, rise=float(rise), set=float(set_))
+        p.reasons = {"shadow": shadow_s}
+        p.summary = {"peak_alt": round(float(tr["alt"].max()), 1)}
+        return p
     p = Pass(norad=int(norad), name=name, rise=float(rise), set=float(set_))
     if not vis.any():
         p.reasons = {"below_horizon": round(n * step, 1)}
@@ -100,6 +125,8 @@ def analyse(sat, site, rise, set_, limits, horizon=None, min_alt=10.0, step=0.1,
             best = (key, k, u, bad, run)
     _, k, u, bad, run = best
     p.reasons = {r: round(float((v & vis).sum()) * step, 1) for r, v in bad.items() if (v & vis).any()}
+    if shadow_s:
+        p.reasons["shadow"] = shadow_s
 
     vis_len = (vis_run[1] - vis_run[0]) * step
     trk_len = (run[1] - run[0]) * step if run else 0.0

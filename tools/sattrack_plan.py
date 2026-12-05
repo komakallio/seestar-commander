@@ -1,7 +1,8 @@
 """T0 pass planner: which satellite passes can the mount follow?
 
 For each NORAD id, finds passes over a time span, samples them at 0.1 s in the mount frame (unwrapped
-RA-axis hour angle, Dec), applies the cable window, Dec range, rate limit and runaway rule, and prints
+RA-axis hour angle, Dec), keeps the part outside Earth's shadow (the penumbra and --umbra-margin s into
+the umbra are flown), applies the cable window, Dec range, rate limit and runaway rule, and prints
 a table. Writes a catalogue (summaries) and, with --out, one JSON per trackable pass with its samples
 for the pass replay test. HA/Dec paths do not depend on when they are flown, so any pass, past or
 future, can be replayed with the roof closed.
@@ -64,6 +65,8 @@ def main():
     ap.add_argument("--min-track", type=float, default=float(g("min_track_s", 60.0)), help="s")
     ap.add_argument("--step", type=float, default=float(g("step_s", 0.1)))
     ap.add_argument("--horizon", default=g("horizon", ""))
+    ap.add_argument("--umbra-margin", type=float, default=float(g("umbra_margin_s", 10.0)),
+                    help="s flown into Earth's umbra after the penumbra (negative: ignore illumination)")
     ap.add_argument("--max-age", type=float, default=None, help="max element age in hours")
     ap.add_argument("--out", default="", help="write catalogue.json and per-pass sample files here")
     ap.add_argument("--json", action="store_true", help="print the catalogue as JSON")
@@ -98,7 +101,8 @@ def main():
         for rise, set_ in ps.find_passes(sat, site, t0, t1):
             p = ps.analyse(sat, site, rise, set_, lim, horizon=hz, min_alt=a.min_alt, step=a.step,
                            u_now=u_now, min_track_s=a.min_track, norad=norad, name=name,
-                           keep_samples=bool(a.out))
+                           keep_samples=bool(a.out),
+                           umbra_margin_s=(a.umbra_margin if a.umbra_margin >= 0 else None))
             row = {"norad": norad, "name": name, "rise": rise, "set": set_, "verdict": p.verdict,
                    "reasons": p.reasons, "epoch": omm.get("EPOCH"), **p.summary}
             if a.out and p.samples:
