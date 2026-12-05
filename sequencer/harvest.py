@@ -151,6 +151,8 @@ class Harvester:
         self.outlook = None                    # why there is no frame to take now (see _outlook)
         self._notes = []
         self._wait_pts = []                    # (t, T) while waiting to cool (stalled cooling = at the floor)
+        self._warm_pts = []                    # (t, T) while warming (stalled warming = at the plateau)
+        self._warm_cap = None                  # (t, T): warming stalled at T; targets above wait edge_every_min
         self.sweep = None                      # the sweep in progress (see _sweep_tick)
         self.last_sweep_unix = None
         for rec in self._read_log_tail(50, self.thermal_path):
@@ -603,6 +605,13 @@ class Harvester:
         old = [p for p in self._wait_pts if p[0] <= now - 1200]
         return bool(old) and old[-1][1] - T < 0.05
 
+    def _warming_stalled(self, T):
+        """Warming frames for 20 min and the reading rose < 0.05 C: the sensor's plateau is here now, whatever
+        the fit says (2026-12-03..05: 120 s warm-up frames held +9.5..10 C for two days, aiming at +17.1 C)."""
+        now = self.clock.time()
+        old = [p for p in self._warm_pts if p[0] <= now - 1200]
+        return bool(old) and T - old[-1][1] < 0.05
+
     def _outlook(self, T):
         """Nothing to take now: {"kind": cool | warm | complete, ...}. cool: a needed bin is reachable by
         idling (the start temperature it waits for); warm: a needed bin is only reached by warming the sensor;
@@ -644,6 +653,14 @@ class Harvester:
             at, tb, x = max(cool, key=lambda c: c[0])
             return {"kind": "cool", "temp_bin": tb, "start_at": round(at, 2),
                     "why": f"bin {_bl(tb)} {x['key'].exposure:g} s: waiting to cool to {at:+.2f} C"}
+        now = self.clock.time()
+        if warm and self._warming_stalled(T):
+            self._warm_cap, self._warm_pts = (now, T), []
+            self._event("decision", f"warming stalled at {T:+.2f} C (plateau now); bins above wait "
+                           f"{self.cfg.edge_every_min:g} min")
+        cap = self._warm_cap
+        if cap is not None and now - cap[0] < self.cfg.edge_every_min * 60.0:
+            warm = [c for c in warm if c[0] <= cap[1] + 0.05]
         if warm:
             at, tb, x = min(warm, key=lambda c: c[0])
             return {"kind": "warm", "temp_bin": tb, "start_at": round(at, 2), "key": x["key"],
@@ -879,6 +896,7 @@ class Harvester:
             o = self._outlook(T)
             if o["kind"] == "warm":
                 ch = self._warmup(T, o)
+                self._warm_pts = [p for p in self._warm_pts if p[0] >= now - 3600] + [(now, T)]
             else:
                 self.current = None
                 w = self.svc.darklib.policy.temp_bin_c
@@ -901,6 +919,8 @@ class Harvester:
                 return self.cfg.poll_s
         self.current = ch
         self._wait_pts = []
+        if ch.get("purpose") != "warmup":
+            self._warm_pts = []
         self._decide(ch, ch["reason"])
         self._set_state("harvesting", ch["reason"])
         if ch.get("edge"):

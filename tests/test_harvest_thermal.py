@@ -318,3 +318,36 @@ def test_stalled_cooling_counts_as_the_floor(make_service):
     assert wait_for(lambda: any(f["temp_bin"] == 12.0 for f in _events(svc, "frame")), 60)
     first = [f for f in _events(svc, "frame") if f["temp_bin"] == 12.0][0]
     assert 11.85 < first["temp_start"] < 12.0                          # started at the real floor
+
+
+def test_a_cooling_frame_does_not_raise_the_plateau():
+    # a frame still warm from other use (after a satellite session) cools while exposing: it started above the
+    # plateau and says nothing about where dark frames take the sensor (2026-11-26: 20.3 C above ambient)
+    rows, now = _production_like()
+    frames = {("tele", f"f{i}"): {"start_unix": now - 7200 + 100 * i, "downloaded_unix": now - 7200 + 100 * i + 63,
+                                  "exposure": 60.0, "temp_start": 12.0, "temp_end": 12.0} for i in range(3)}
+    base = _model(rows, now, frames).refresh(force=True)["plateau"]
+    frames[("tele", "after-sattrack")] = {"start_unix": now - 3600, "downloaded_unix": now - 3600 + 63,
+                                         "exposure": 60, "temp_start": 26.0, "temp_end": 25.0}
+    s = _model(rows, now, frames).refresh(force=True)
+    assert s["plateau"] < 20.0 and abs(s["plateau"] - base) < 1.0
+
+
+def test_stalled_warming_gives_up_on_bins_above(make_service):
+    # the fit says the plateau is 20 C, but warm-up frames hold the sensor at 9.8 C: after 20 min of that
+    # the bins that need +17 C wait (edge_every_min), so the harvester takes what lands where the sensor is
+    svc = _svc(make_service)
+    H = svc.harvest
+    H.thermal.refresh(force=True)
+    s = dict(H.thermal.s, floor=4.25, plateau=20.1, ambient=0.0, observed_low=None, observed_high=None)
+    H.thermal.s, H.thermal._t = s, svc.clock.time() + 1e9          # frozen: no refresh
+    H._ach = (None, {})
+    _complete(svc, [2.0, 4.0, 6.0, 8.0, 10.0, 12.0])            # only bins above the sensor are missing
+    T, now = 9.8, svc.clock.time()
+    o = H._outlook(T)
+    assert o["kind"] == "warm" and o["start_at"] > 12
+    H.outlook = None
+    H._warm_pts = [(now - 1500, 9.79), (now - 600, 9.8)]
+    o = H._outlook(T)
+    assert o["kind"] != "warm" or o["start_at"] <= T + 0.05
+    assert any("warming stalled" in r["msg"] for r in _events(svc, "decision"))
