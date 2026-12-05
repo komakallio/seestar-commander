@@ -677,7 +677,8 @@ class Harvester:
         mean = self.thermal.predict(T, k.exposure)[0]
         return {"key": k, "kind": "warmup", "tier": 0, "temp_bin": tbin(mean, w), "temp": T, "pool_n":
                 self.svc.darkpool.count(k, tbin(mean, w)), "pred_mean": round(mean, 3), "edge": False,
-                "purpose": "warmup", "reason": f"warming the sensor ({T:+.2f} C): {o['why']}"}
+                "purpose": "warmup", "warm_for": o.get("temp_bin"), "warm_to": o.get("start_at"),
+                "reason": f"warming the sensor ({T:+.2f} C): {o['why']}"}
 
     # ---- sweep -----------------------------------------------------------------------------------------
     def sweep_due(self, now=None):
@@ -1139,6 +1140,12 @@ class Harvester:
         s, r = self.state, self.reason
         if s == "off":
             return "Off"
+        if s == "harvesting" and self.current and self.current.get("purpose") == "warmup":
+            c = self.current
+            to = c.get("warm_to")
+            return (f"Warming up with {c['key'].exposure:g} s g{c['key'].gain} at {c['temp']:+.1f} C"
+                    + (f" (for bin {_bl(c['warm_for'])} at {to:+.1f} C)" if c.get("warm_for") is not None and to is not None
+                       else ""))
         if s == "harvesting" and self.current:
             c = self.current
             return (f"Harvesting {c['key'].exposure:g} s g{c['key'].gain} at {c['temp']:+.1f} C "
@@ -1424,7 +1431,8 @@ class Harvester:
         if c and self.state in ("harvesting", "sweep") and self.active:       # the main page's frame bar
             out["label"] = c["key"].label()
             out["current"] = {"exposure": c["key"].exposure, "gain": c["key"].gain, "temp": c.get("temp"),
-                              "temp_bin": c.get("temp_bin"), "pool_n": c.get("pool_n"), "count": self.cfg.count}
+                              "temp_bin": c.get("temp_bin"), "pool_n": c.get("pool_n"), "count": self.cfg.count,
+                              "purpose": c.get("purpose")}
             out["frame"] = {"start_unix": c.get("frame_start"), "exposure": float(c["key"].exposure)}
         t = self.thermal.s
         out["thermal"] = {"idle_floor": None if t["floor"] is None else round(t["floor"], 2),

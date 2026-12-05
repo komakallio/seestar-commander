@@ -82,6 +82,8 @@ def harvest_headline(hv, now=None):
     if not hv or not hv.get("enabled"):
         return None
     st, hl, r = hv.get("state"), hv.get("headline") or "", hv.get("reason") or ""
+    if st == "harvesting" and (hl.startswith("Warming up") or (hv.get("current") or {}).get("purpose") == "warmup"):
+        return "Darks: " + (hl[:1].lower() + hl[1:] if hl.startswith("Warming up") else "warming up the sensor")
     if st == "harvesting":
         c = hv.get("current") or {}
         if c.get("exposure") is not None and c.get("temp") is not None and c.get("temp_bin") is not None:

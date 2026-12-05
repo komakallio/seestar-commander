@@ -368,3 +368,14 @@ def test_frames_while_the_sensor_falls_do_not_raise_the_plateau():
                                   "temp_start": 17.25, "temp_end": 17.3125}
     s = _model(rows, now, frames).refresh(force=True)
     assert abs(s["plateau"] - base) < 1.0
+
+
+def test_warmup_frames_say_warming_up(make_service):
+    svc = _svc(make_service)
+    H = svc.harvest
+    k = svc.dark_key(120, 200)
+    H.state, H.current = "harvesting", {"key": k, "temp": 6.62, "temp_bin": 8.0, "pool_n": 327, "purpose": "warmup",
+                                        "warm_for": 18.0, "warm_to": 17.18}
+    assert H._headline() == "Warming up with 120 s g200 at +6.6 C (for bin +18 at +17.2 C)"
+    H.current = dict(H.current, purpose="fill")
+    assert H._headline().startswith("Harvesting 120 s g200 at +6.6 C (bin +8, 327/")
