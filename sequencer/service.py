@@ -32,6 +32,7 @@ from . import scheduler
 from . import unwind as unw
 from .darklib import DarkLibrary, Key, read_temp, tbin
 from .modeldark import SOURCES, ModelDark, fill_bad
+from .modelrefit import ModelRefit
 from .darkpool import DarkPool
 from .flats import FlatRunner
 from .harvest import HarvestConfig, Harvester
@@ -106,15 +107,17 @@ class Service:
         hv = self.s.extra.get("darks_harvest") or {}
         self.darkpool = DarkPool(os.path.join(self.s.data_dir, "darkarchive"), self.darklib, self.clock, self.log,
                                  max_age_days=float(hv.get("pool_max_age_days", 14.0)),
-                                 max_temp_change_c=float(hv.get("max_temp_change_c", 0.5)))
+                                 max_temp_change_c=hv.get("max_temp_change_c"))
         self.flats = FlatRunner(self)         # flat library + `flats build` job, see sequencer/flats.py
         # model darks (sequencer/modeldark.py): [darks] source = master (default) | model | compare
         dcfg = self.s.extra.get("darks") or {}
         self._dark_source_cfg = str(dcfg.get("source", "master")).lower()
         self.dark_source = self._dark_source_cfg if self._dark_source_cfg in SOURCES else "master"
         self.model_bad_pixels = bool(dcfg.get("bad_pixels", True))
-        self.modeldark = None if self.dark_source == "master" else \
-            ModelDark(dcfg.get("model_dir") or os.path.join(self.s.data_dir, "darkmodel"), self._log_later)
+        model_dir = dcfg.get("model_dir") or os.path.join(self.s.data_dir, "darkmodel")
+        self.modeldark = None if self.dark_source == "master" else ModelDark(model_dir, self._log_later)
+        # scheduled refits of the dark model and the Analysis tab's view (sequencer/modelrefit.py)
+        self.modelrefit = ModelRefit(self, model_dir, float(dcfg.get("model_refit_days", 7.0)))
         self.sensor_temp = None
         self.st = {
             "state": "idle", "busy": None, "sim": rig.sim is not None,
@@ -265,6 +268,8 @@ class Service:
         self.heartbeat.start()
         self.templog.start()
         self.harvest.start()
+        if not self.rig.sim:                  # the simulator has no archive worth a model; tests call run_now
+            self.modelrefit.start()
         self.wide.start()
         self.log(f"service started ({'SIMULATOR' if self.rig.sim else 'real devices'}); "
                  f"cable window unwrapped HA {self.scope.ha_u_min:.0f}..{self.scope.ha_u_max:.0f}, "

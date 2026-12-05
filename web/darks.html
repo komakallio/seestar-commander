@@ -165,9 +165,28 @@
 
   <!-- ======================= analysis ======================= -->
   <section class="card wide" data-tab="analysis">
-    <h2>Analysis</h2>
-    <div class="dim">Arrives with phase 5: dark current against temperature, hot-pixel and glow maps, bias and
-      read noise, the leave-one-out model check and the ageing curves.</div>
+    <h2>Dark model <span id="mhead" class="dim"></span></h2>
+    <div class="small dim" id="mrefit"></div>
+    <div class="row"><button id="mrefitbtn" onclick="modelRefit()">Refit now</button>
+      <a id="mreport" target="_blank" hidden>Full report</a></div>
+    <div class="kv" id="mkv" style="margin-top:8px"></div>
+    <div class="dim" id="mnone" hidden>No model run yet: the first runs on the refit schedule, or press Refit now.</div>
+  </section>
+  <section class="card" data-tab="analysis">
+    <h2>Model check: leave one out</h2>
+    <div class="small dim">Each master predicted from all the others, good pixels. Ratio = residual / the master's own
+      noise floor: about 1 means the model is as good as a real master.</div>
+    <div class="scroll"><table id="mloo" class="nowrap"></table></div>
+  </section>
+  <section class="card" data-tab="analysis">
+    <h2>Ageing <span id="maghead" class="dim"></span></h2>
+    <div class="small dim">The sentinel key's older masters against the newest: level shift, extra residual noise
+      from calibrating with the old one, hot pixels gained and lost.</div>
+    <div class="scroll"><table id="mage" class="nowrap"></table></div>
+  </section>
+  <section class="card wide" data-tab="analysis">
+    <h2>Plots</h2>
+    <div id="mplots" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px"></div>
   </section>
 </main>
 <script>
@@ -572,6 +591,56 @@ function renderLib() {
 }
 
 // ---- archive -------------------------------------------------------------------------------------
+// ---- dark model (Analysis tab) ---------------------------------------------------------------------
+let M = null;
+async function loadModel() {
+  try { M = await (await fetch('/api/darks/model', {cache: 'no-store'})).json(); renderModel(); } catch (e) {}
+}
+function modelRefit() { post('darks/model/refit').then(() => setTimeout(loadModel, 1500)); }
+const PLOT_TITLES = {'dark_noise.svg': 'Dark shot noise against temperature', 'loo.svg': 'Leave-one-out ratio per master',
+  'hot_td.svg': 'Hot pixels: doubling temperature', 'temp_lag.svg': 'Temperature reading lag',
+  'ageing.svg': 'Ageing: good pixels', 'ageing_hot.svg': 'Ageing: hot pixels', 'bias_by_day.svg': 'Bias level by day',
+  'pedestal.svg': 'Black-level pedestal per master', 'a_map.png': 'Dark current map (10 °C)',
+  'bias_std_map.png': 'Bias noise map', 'glow_blocks.png': 'Glow: block averages'};
+function renderModel() {
+  if (!M) return;
+  const L = M.latest, la = M.last_attempt;
+  const due = M.next_due ? new Date(M.next_due).toLocaleString([], {dateStyle: 'short', timeStyle: 'short', hour12: false}) : null;
+  $('mrefit').textContent = (M.running ? 'Refit running now. ' : '') +
+    (M.every_days > 0 ? `Refits every ${M.every_days} d when idle; next ${due || '–'}.` : 'Scheduled refits off.') +
+    (la ? ` Last attempt ${la.attempt}: ${la.ok ? 'ok' : 'FAILED ' + (la.message || '')}.` : '') +
+    (M.runs && M.runs.length ? ` Runs kept: ${M.runs.join(', ')}.` : '');
+  $('mrefitbtn').disabled = !!M.running;
+  $('mnone').hidden = !!L;
+  if (!L) { $('mkv').innerHTML = ''; return; }
+  const base = `/api/darks/model/${encodeURIComponent(L.run)}/`;
+  $('mhead').textContent = `${L.camera} gain ${L.gain}, ${L.stamp}`;
+  $('mreport').hidden = !L.files.includes('report.md');
+  $('mreport').href = base + 'report.md';
+  const b = L.bad || {}, px = L.pixels || 1;
+  kv($('mkv'), [
+    ['Fitted', `${esc(L.created)} from ${L.frames} frames, ${esc((L.span || []).map(s => String(s).slice(0, 10)).join(' … '))}, sensor ${f(L.T_range && L.T_range[0])} … ${f(L.T_range && L.T_range[1])} °C (${f(L.runtime_s, 0)} s)`],
+    ['Dark current', `doubles every <b>${f(L.Td, 2)} ± ${f(L.Td_se, 2)} °C</b>; shot noise ${f(L.K_adu2_s, 2)} ADU²/s at ${f(L.T_ref, 0)} °C`],
+    ['Read noise', `${f(L.read_noise_adu, 2)} ADU`],
+    ['Model check', `leave-one-out ratio median <b>${f(L.loo_ratio_median, 2)}</b>, worst ${f(L.loo_ratio_max, 2)} (1 = as good as a master)`],
+    ['Bad pixels', `${(b.any || 0).toLocaleString()} (${f(100 * (b.any || 0) / px, 2)} %): hot ${b.hot ?? '–'}, warm ${b.warm ?? '–'}, noisy ${b.noisy ?? '–'}`],
+    ['Hot pixels', `double every ${f(L.hot_td_median, 2)} °C; scatter ${f(100 * (L.hot_rel_err_median || 0), 1)} % between masters`],
+    ['Reading lag', L.lag_max_c === null ? '–' : `≤ ${f(L.lag_max_c, 2)} °C`],
+    ['Glow', L.glow === null ? '–' : `${f(L.glow, 3)} ADU/s above the median block`],
+  ]);
+  $('mloo').innerHTML = '<tr><th>Master</th><th>Exp (s)</th><th>T (°C)</th><th>Frames</th><th>Pedestal</th><th>LOO rms</th><th>Floor</th><th>Ratio</th></tr>' +
+    (L.cells || []).map(c => `<tr><td>${esc(c.name)}</td><td>${c.exposure}</td><td>${f(c.T, 2)}</td><td>${c.n}</td><td>${sg(c.pedestal, 2)}</td>` +
+      `<td>${f(c.loo_good, 2)}</td><td>${f(c.floor, 2)}</td><td>${f(c.ratio, 2)}</td></tr>`).join('');
+  const A = L.ageing || {};
+  $('maghead').textContent = A.exposure ? `${A.exposure} s at +${A.tcell} °C, newest ${A.ref_day}` : '';
+  $('mage').innerHTML = '<tr><th>Day</th><th>Age (d)</th><th>T (°C)</th><th>Level shift</th><th>Extra rms</th><th>Hot +/−</th></tr>' +
+    (A.days || []).map(d => `<tr><td>${esc(d.day)}</td><td>${f(d.age_days, 1)}</td><td>${f(d.T, 2)}</td><td>${sg(d.level_shift, 2)}</td>` +
+      `<td>${f(d.extra_rms, 2)}</td><td>${d.hot_new_vs_ref ?? '–'} / ${d.hot_gone_vs_ref ?? '–'}</td></tr>`).join('');
+  $('mplots').innerHTML = (L.files || []).filter(n => /\.(svg|png)$/.test(n)).map(n =>
+    `<figure style="margin:0"><a href="${base + encodeURIComponent(n)}" target="_blank"><img loading="lazy" src="${base + encodeURIComponent(n)}" ` +
+    `style="width:100%;background:#fff;border-radius:6px"></a><figcaption class="small dim">${esc(PLOT_TITLES[n] || n)}</figcaption></figure>`).join('');
+}
+
 async function loadArchive() {
   try { AR = await (await fetch('/api/darks/archive?days=30', {cache: 'no-store'})).json(); renderArchive(); } catch (e) {}
 }
@@ -854,6 +923,8 @@ connect();
 loadTL();
 loadHarvest();
 loadArchive();
+loadModel();
+setInterval(loadModel, 60000);
 setInterval(loadArchive, 300000);
 setInterval(tick, 500);
 </script>

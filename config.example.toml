@@ -136,6 +136,10 @@ use_expired_fallback = true        # no fresh master for a light: use the newest
 plans = []                         # planned plan files whose missing darks are listed too
 archive = true                     # darks build also keeps every frame + per-frame metadata in
                                    # data/darkarchive/<camera>/<YYYYMMDD>/ (+ index.jsonl), ~17 MB a frame
+# source = "master"                # master | model (dark-model darks, master fallback) | compare (both stacks)
+# model_dir = ""                   # default <data>/darkmodel (`darks analyse` runs, latest.json)
+model_refit_days = 7               # refit the dark model this often while idle (0 = never); the darks page's
+                                   # Analysis tab shows the latest run, older runs are kept
 
 [darks.harvest]
 # Dark harvest (sequencer/harvest.py): darks in idle time (no plan/job/lock, roof closed, parked, camera
@@ -154,7 +158,8 @@ stall_hours = 2                    # idle, parked, a bin missing and no frame th
 # busy_path = "busy"
 # Frame pool (sequencer/darkpool.py): each dark frame is binned by its own sensor temperature.
 pool_max_age_days = 14             # older frames don't go into a new master (they stay archived)
-max_temp_change_c = 0.5            # frames whose reading moved more during the exposure aren't pooled
+# max_temp_change_c = 0.5          # unset (default): every frame pools by its mean temperature; set: frames
+                                   # whose reading moved more during the exposure aren't pooled
 # Thermal model (sequencer/thermal.py): idle floor and warm plateau fitted from the temperature log and the
 # frame archive. Every frame's mean temperature is predicted before it is taken.
 margin_c = 0.15                    # predicted frame mean at least this far inside its bin (and at least the

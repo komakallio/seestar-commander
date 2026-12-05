@@ -64,7 +64,7 @@ def test_fills_bins_as_the_sensor_cools(make_service):
 def test_choice_order_and_unsteady(make_service, tmp_path):
     pf = tmp_path / "planned.toml"
     pf.write_text(PLAN.replace("exposure = 20", "exposure = 15").replace("gain = 200", "gain = 120"))
-    svc = _svc(make_service, dark_plans=[str(pf)], hv={"enabled": False})
+    svc = _svc(make_service, dark_plans=[str(pf)], hv={"enabled": False, "max_temp_change_c": 0.5})
     cam = svc.rig.sim.camera
     cam.set_temp(10.6)
     H = svc.harvest

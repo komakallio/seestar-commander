@@ -14,8 +14,8 @@ archive gives the idle floor (exponential fit of idle cooling curves, following 
 an ambient source), the warm plateau under continuous exposure and both time constants. Before a frame is
 taken its mean temperature is predicted from the current reading T and its exposure; a key is a candidate
 only if that prediction lands in a bin that needs it, at least margin_c above the bin's bottom edge and at
-least max(margin_c, the frame's own predicted warming) below its top, with the predicted change within
-max_temp_change_c. Needs per bin, in tier order:
+least max(margin_c, the frame's own predicted warming) below its top (and, if max_temp_change_c is set,
+the predicted change within it). Needs per bin, in tier order:
   1. keys the active and planned plans need (Service.dark_keys) with no master in the bin;
   2. those keys with an expired or expiring master in the bin;
   3. the sentinel key (60 s g200) in the most common bin when its master there is older than every_days
@@ -103,7 +103,7 @@ class HarvestConfig:
     holdoff_min: float = 10.0
     stall_hours: float = 2.0
     pool_max_age_days: float = 14.0          # read by the frame pool
-    max_temp_change_c: float = 0.5           # read by the frame pool
+    max_temp_change_c: float | None = None   # read by the frame pool; unset: no steadiness limit
     poll_s: float = 30.0                     # re-check this often while waiting or blocked
     busy_url: str = ""                       # optional external busy check: GET -> JSON
     busy_path: str = "busy"                  # dot path to a value that is truthy while busy
@@ -517,7 +517,7 @@ class Harvester:
         lo, hi = tb - w / 2, tb + w / 2
         warm = end - T
         return (mean - lo >= self.cfg.margin_c and hi - mean >= max(self.cfg.margin_c, warm)
-                and abs(warm) <= self.cfg.max_temp_change_c + 1e-9)
+                and (self.cfg.max_temp_change_c is None or abs(warm) <= self.cfg.max_temp_change_c + 1e-9))
 
     def achievable(self, exposure, tb):
         """Start temperatures between the floor and the plateau (0.05 C steps) from which a frame lands in

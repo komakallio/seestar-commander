@@ -10,14 +10,16 @@ The pool is a view over the dark archive, nothing is copied:
 
 A frame's temperature is the mean of the readings before and after the exposure (`temp_c`). A frame is
 eligible for its pool when
-  - it is steady: the reading changed by at most `max_temp_change_c` (0.5 C) during the exposure
-    (fast warm-up after idle: the dark current isn't steady). Unsteady frames stay in the archive,
-    flagged (`steady: false` in the index), and never go into a master;
+  - with `max_temp_change_c` set: the reading changed by at most that during the exposure; unsteady
+    frames stay in the archive, flagged (`steady: false` in the index), and never go into a master.
+    Unset by default: the dark current follows 2^(T/T_d) (T_d 4.15 C measured), so a frame warming
+    steadily by dT has the dark of its mean temperature to within (ln2 dT/T_d)^2/24, 0.1 % at 0.9 C;
+    the mean only has to be in the bin;
   - it is younger than `max_age_days` (14 d), so a master never mixes stale frames;
   - it hasn't been used in a master yet.
 Frames stay archived after a master is built from them (raw material for the dark-current analysis).
 
-Config: [darks.harvest] pool_max_age_days = 14, max_temp_change_c = 0.5 (shared with the harvester).
+Config: [darks.harvest] pool_max_age_days = 14, max_temp_change_c = unset (shared with the harvester).
 """
 import datetime as dt
 import json
@@ -45,13 +47,13 @@ def median_stack(frames, rows=256):
 
 
 class DarkPool:
-    def __init__(self, root, darklib, clock, log=print, max_age_days=14.0, max_temp_change_c=0.5):
+    def __init__(self, root, darklib, clock, log=print, max_age_days=14.0, max_temp_change_c=None):
         self.root = root
         self.lib = darklib
         self.clock = clock
         self.log = log
         self.max_age_days = float(max_age_days)
-        self.max_temp_change_c = float(max_temp_change_c)
+        self.max_temp_change_c = None if max_temp_change_c is None else float(max_temp_change_c)
         self._lock = threading.RLock()
         self.frames = {}          # (camera, file) -> index record
         self.used = {}            # (camera, file) -> master id
@@ -93,6 +95,8 @@ class DarkPool:
         return None if a is None or b is None else round(b - a, 3)
 
     def steady(self, rec):
+        if self.max_temp_change_c is None:
+            return True
         d = self.temp_change(rec)
         return d is None or abs(d) <= self.max_temp_change_c + 1e-9
 
