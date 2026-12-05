@@ -108,7 +108,7 @@ Results and plots go in the operator's private repo, not here; this doc gets the
 SEESTAR_CONFIG=... python tools/sattrack_plan.py 25544 33436 --fetch --hours 336 --out data/sattrack/catalogue
 ```
 
-Prints one row per pass (verdict, peak altitude, visible and trackable seconds, peak axis rates and RA acceleration, highest Dec, cable margin, the rules that cut it) and writes `catalogue.json` plus one sample file per trackable pass. `--horizon ""` ignores the horizon file, useful for bench passes.
+Prints one row per pass (verdict, peak altitude, visible and trackable seconds, peak axis rates and RA acceleration, highest Dec, cable margin, the rules that cut it) and writes `catalogue.json` plus one sample file per trackable pass. `--horizon ""` ignores the horizon file, useful for bench passes. Only the lit part of a pass is planned: the whole penumbra plus `umbra_margin_s` (default 10 s) into Earth's umbra, on entry and on exit; the rest of the shadow shows as reason `shadow`. `--umbra-margin -1` ignores illumination.
 
 First findings at about 60° N (latitude-dependent, not site data):
 - The ISS (51.6° inclination) never gets above about 20° altitude, always low in the south: slow (about 0.4 °/s on RA), easy for the mount, but the horizon decides.

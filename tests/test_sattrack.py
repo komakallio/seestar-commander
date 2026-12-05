@@ -117,3 +117,36 @@ def test_elements_parse_and_cache(tmp_path):
         el.load(1, str(tmp_path), "gp", max_age_h=24, now=t_epoch + 48 * 3600)
     with pytest.raises(el.ElementsError, match="fetch first"):
         el.load(2, str(tmp_path), "gp")
+
+
+def test_sun_of_date_at_equinox():
+    import datetime as dt
+    u = dt.datetime(2014, 3, 20, 16, 57, tzinfo=dt.timezone.utc).timestamp()     # March equinox
+    v, r = geo.sun_of_date(u)
+    assert abs(np.degrees(np.arctan2(v[1, 0], v[0, 0]))) < 0.05 and abs(np.degrees(np.arcsin(v[2, 0]))) < 0.05
+    assert 1.47e8 < r[0] < 1.52e8
+
+
+def test_shadow_clips_to_penumbra_plus_margin(iss, day):
+    lim = wide()
+    clipped = 0
+    for r, s in day:
+        p0 = ps.analyse(iss, SITE, r, s, lim, min_alt=0, keep_samples=False)
+        p1 = ps.analyse(iss, SITE, r, s, lim, min_alt=0, keep_samples=False, umbra_margin_s=10.0)
+        if "shadow" not in p1.reasons:
+            assert p1.summary.get("track_s") == p0.summary.get("track_s")
+            continue
+        if not p1.summary.get("track_s"):
+            continue
+        clipped += 1
+        u = np.arange(r, s, 0.1)
+        f = geo.sun_fraction(iss, u)
+        a, b = p1.summary["track_start"], p1.summary["track_end"]
+        inside = f[(u >= a) & (u <= b)]
+        umbra = u[f <= 0]
+        # every umbra sample flown lies within 10 s of a lit sample; the lit part is flown entirely
+        for t in u[(u >= a) & (u <= b) & (f <= 0)]:
+            assert np.abs(u[f > 0] - t).min() <= 10.05
+        assert (inside > 0).sum() == ((f > 0) & (u >= a) & (u <= b)).sum()
+        assert len(umbra) and (b - a) < p0.summary["track_s"]
+    assert clipped
